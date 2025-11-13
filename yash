@@ -1,0 +1,203 @@
+# ---------------------------------------------
+# UNDP People's Climate Vote 2024 - Age Gap Analysis
+# Person 1: Data Acquisition & Preprocessing
+# ---------------------------------------------
+
+# Import libraries
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# Load dataset
+df = pd.read_excel("/content/Peoples_Climate_Vote_Database_2024.xlsx")
+
+df['Country'] = df['Country'].replace({
+    'United States of America (the)': 'USA',
+    'United Kingdom of Great Britain and Northern Ireland (the)': 'UK',
+    'Democratic Republic of the Congo': 'DRC',
+    'Iran (Islamic Republic of)': 'Iran',
+    'Niger (the)': 'Niger',
+    'Philippines (the)': 'Philippines',
+    'Tanzania (the United Republic of)': 'Tanzania',
+    'Russian Federation (the)': 'Russia',
+    'Republic of Korea (the)': 'South Korea'
+})
+
+# Quick look at dataset
+print(df.shape)
+
+# Filter to the question of interest
+question_text = "How quickly should your country replace coal, oil, and gas with renewable energy, such as power from the wind or sun?"
+df_question = df[df['Question Text'] == question_text]
+df_question = df_question[['Country', 'Age', 'Question Text', 'Response', 'Weighted Mean']]
+df_question = df_question[~df_question['Age'].isin(['All Ages'])]
+df_question = df_question[df_question['Response'] == "Very quickly"]
+df_question['Weighted Mean'] = df_question['Weighted Mean'].replace('NA', np.nan)
+df_question = df_question.dropna(subset=['Weighted Mean'])
+df_question.shape
+
+# Handle Age Groups: map to Young/Old
+age_map = {
+    'Under 18': 'Young',
+    '18 to 35': 'Young',
+    '36 to 59': 'Old',
+    '60 plus': 'Old',
+    'All Ages': 'All Ages'  # keep aggregate row
+}
+df_question['Age Group'] = df_question['Age'].map(age_map)
+print("Unique Age Groups after mapping:", df_question['Age Group'].unique())
+
+# Create clean dataset
+# Keep only relevant columns
+df_clean = df_question[['Country', 'Age Group', 'Weighted Mean']].copy()
+df_clean.rename(columns={'Weighted Mean': '% Urgent'}, inplace=True)
+
+# Age Gap Calculation
+# Separate Young and Old groups
+df_age = df_clean[df_clean['Age Group'].isin(['Young', 'Old'])]
+
+# Pivot table to get % Urgent for Young and Old
+pivot = df_age.pivot_table(
+    index='Country',
+    columns='Age Group',
+    values='% Urgent',
+    aggfunc=np.mean  # mean across education levels
+).reset_index()
+
+# Calculate Age Gap
+pivot['Age Gap'] = pivot['Young'] - pivot['Old']
+pivot['Absolute Gap'] = pivot['Age Gap'].abs()
+
+# Sort countries by magnitude of absolute age gap
+age_gap_master = pivot.sort_values('Absolute Gap', ascending=False)
+
+from os import truncate
+# Save outputs
+df_clean.to_csv("PCV2024_VeryQuickly_CleanDataset.csv", index=False)
+age_gap_master.to_csv("PCV2024_AgeGap_MasterTable.csv", index=False)
+
+# Print first few rows for verification
+print(age_gap_master.head())
+
+# Group countries by region (Europe, Asia, Africa, Americas, Oceania)
+# -------------------------
+# Add region mapping manually
+# -------------------------
+
+region_map = {
+    # Africa
+    'South Africa': 'Africa', 'Ghana': 'Africa', 'Nigeria': 'Africa', 'Kenya': 'Africa',
+    'Ethiopia': 'Africa', 'Tanzania': 'Africa', 'Uganda': 'Africa',
+    'Zimbabwe': 'Africa', 'Sudan': 'Africa', 'Morocco': 'Africa', 'Algeria': 'Africa',
+    'Egypt': 'Africa', 'Madagascar': 'Africa', 'Mozambique': 'Africa', 'Benin': 'Africa',
+    'Burkina Faso': 'Africa', "Côte d'Ivoire": 'Africa', 'Niger': 'Africa',
+    'DRC': 'Africa',
+
+    # Asia & Pacific
+    'India': 'Asia-Pacific', 'Bangladesh': 'Asia-Pacific', 'China': 'Asia-Pacific',
+    'Indonesia': 'Asia-Pacific', 'Japan': 'Asia-Pacific', 'South Korea': 'Asia-Pacific',
+    'Cambodia': 'Asia-Pacific', 'Nepal': 'Asia-Pacific', 'Myanmar': 'Asia-Pacific',
+    'Bhutan': 'Asia-Pacific', 'Lao PDR': 'Asia-Pacific', 'Pakistan': 'Asia-Pacific',
+    'Philippines': 'Asia-Pacific', 'Sri Lanka': 'Asia-Pacific', 'Australia': 'Asia-Pacific',
+    'Papua New Guinea': 'Asia-Pacific', 'Fiji': 'Asia-Pacific', 'Solomon Islands': 'Asia-Pacific',
+    'Vanuatu': 'Asia-Pacific', 'Samoa': 'Asia-Pacific', 'Comoros': 'Asia-Pacific',
+    'Kyrgyzstan': 'Asia-Pacific',
+
+    # Europe
+    'UK': 'Europe', 'France': 'Europe', 'Germany': 'Europe', 'Spain': 'Europe', 'Italy': 'Europe',
+    'Romania': 'Europe', 'Greece': 'Europe', 'Czechia': 'Europe', 'Russia': 'Europe',
+
+    # Americas
+    'USA': 'Americas', 'Canada': 'Americas',
+    'Mexico': 'Americas', 'Brazil': 'Americas', 'Argentina': 'Americas',
+    'Colombia': 'Americas', 'Peru': 'Americas', 'Ecuador': 'Americas',
+    'Dominican Republic': 'Americas', 'Paraguay': 'Americas',
+    'Guatemala': 'Americas', 'Honduras': 'Americas', 'Nicaragua': 'Americas',
+    'Haiti': 'Americas', 'El Salvador': 'Americas', 'Barbados': 'Americas',
+
+    # Middle East & North Africa
+    'Saudi Arabia': 'MENA', 'Iran': 'MENA', 'Iraq': 'MENA',
+    'Jordan': 'MENA', 'Tunisia': 'MENA', 'Morocco': 'MENA', 'Sudan': 'MENA',
+    'Afghanistan': 'MENA', 'Egypt': 'MENA',
+
+    # fallback
+    'Global': 'Global'
+}
+
+age_gap_master['Region'] = age_gap_master['Country'].map(region_map)
+
+# ------------------------------------------------------------
+# 5. Descriptive Statistics
+# ------------------------------------------------------------
+stats = age_gap_master['Absolute Gap'].describe(percentiles=[0.25, 0.5, 0.75]).to_frame().T
+stats['range'] = stats['max'] - stats['min']
+stats['std'] = age_gap_master['Age Gap'].std()
+print("\n=== Descriptive Statistics for Age Gap ===")
+print(stats.T)
+
+#------------------------------------------------------------
+# 6. Identify Countries with Largest and Smallest Gaps
+# ------------------------------------------------------------
+ranked = age_gap_master
+
+top5_largest_gaps = age_gap_master.sort_values('Absolute Gap', ascending=False).head(5)
+top5_smallest_gaps = age_gap_master.sort_values('Absolute Gap', ascending=True).head(5)
+#reversals = age_gap_master[age_gap_master['Age Gap'] < 0].sort_values('Age Gap')
+
+print("\n Top 5 largest gaps")
+print(top5_largest_gaps)
+
+print("\n Top 5 smallest gaps:")
+print(top5_smallest_gaps)
+
+plt.figure(figsize=(10, 12))
+heat_data = age_gap_master.set_index('Country')[['Absolute Gap']]
+sns.heatmap(heat_data, cmap='viridis', linewidths=0.2)
+plt.title('Support for Quick Transition to Renewables by Country and Age Group (%)')
+plt.xlabel('Age Group')
+plt.ylabel('Country')
+plt.tight_layout()
+plt.savefig('heatmap_quick_by_age_country.png', dpi=150)
+plt.show()
+
+# Select top 10 countries by Absolute Gap
+top10 = age_gap_master.sort_values('Absolute Gap', ascending=False).head(10)
+
+# Melt the dataframe to long format
+top10_melted = top10.melt(
+    id_vars='Country',                  # columns to keep as identifiers
+    value_vars=['Young', 'Old'],        # columns to melt
+    var_name='Age Group',               # new column for melted column names
+    value_name='Population'             # new column for values
+)
+
+# Create grouped bar chart
+plt.figure(figsize=(12, 6))
+sns.barplot(data=top10_melted, x='Country', y='Population', hue='Age Group')
+plt.title('Top 10 Countries by Absolute Age Gap: Young vs Old Population')
+plt.ylabel('Population')
+plt.xticks(rotation=45, ha='right')
+plt.legend(title='Age Group')
+plt.tight_layout()
+
+region_avg = (
+    age_gap_master.groupby('Region', dropna=False)['Absolute Gap']
+    .mean()
+    .reset_index()
+    .sort_values('Absolute Gap', ascending=False)
+)
+
+print(region_avg)
+
+#Bar Chart (Mean Age Gap by Region)
+plt.figure(figsize=(8, 5))
+sns.barplot(
+    data=region_avg.sort_values('Absolute Gap', ascending=False),
+    x='Region', y='Absolute Gap', palette='viridis'
+)
+plt.title('Average Age Gap by Region (18–35 vs 60+)', fontsize=13)
+plt.xlabel('Region')
+plt.ylabel('Mean Age Gap (percentage points)')
+plt.tight_layout()
+plt.show()
